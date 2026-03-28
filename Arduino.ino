@@ -118,6 +118,23 @@ void handleCommand(String cmd) {
     return;
   }
 
+  // ---- RUN_REV / RUN_LINEAR_REV — reverse execution ----
+  if (cmd == "RUN_REV") {
+    runPathReverse();
+    return;
+  }
+  if (cmd == "RUN_LINEAR_REV") {
+    runLinearPathReverse();
+    return;
+  }
+
+  // ---- CANCEL — exit from HOLD/RUN loop ----
+  if (cmd == "CANCEL") {
+    holdActive = false;
+    Serial.println("ok");
+    return;
+  }
+
   // ---- STEP_FWD / STEP_REV — mouse single-segment stepping ----
   if (cmd == "STEP_FWD") {
     stepForward();
@@ -251,9 +268,40 @@ void runPath() {
       if (mid == "HOLD") holdActive = true;
       while (holdActive) {
         if (Serial.available()) {
-          String resume = Serial.readStringUntil('\n');
-          resume.trim();
-          if (resume == "RESUME") holdActive = false;
+          String s = Serial.readStringUntil('\n');
+          s.trim();
+          if (s == "RESUME") holdActive = false;
+          if (s == "CANCEL") { holdActive = false; Serial.println("DONE"); return; }
+        }
+        delay(50);
+      }
+    }
+  }
+  Serial.println("DONE");
+}
+
+void runPathReverse() {
+  if (pointCount < 4) { Serial.println("Need 4 points"); return; }
+  Serial.println("RUNNING PATH");
+  for (int i = pointCount - 3; i >= -1; i--) {
+    long x0=(i<0)?pathX[0]:pathX[i], y0=(i<0)?pathY[0]:pathY[i], z0=(i<0)?pathZ[0]:pathZ[i];
+    long x1=pathX[i+1], y1=pathY[i+1], z1=pathZ[i+1];
+    long x2=pathX[i+2], y2=pathY[i+2], z2=pathZ[i+2];
+    long x3=(i+3>=pointCount)?pathX[pointCount-1]:pathX[i+3];
+    long y3=(i+3>=pointCount)?pathY[pointCount-1]:pathY[i+3];
+    long z3=(i+3>=pointCount)?pathZ[pointCount-1]:pathZ[i+3];
+    followSplineReverse(x0,y0,z0,x1,y1,z1,x2,y2,z2,x3,y3,z3);
+
+    if (Serial.available()) {
+      String msg = Serial.readStringUntil('\n');
+      msg.trim();
+      if (msg == "HOLD") holdActive = true;
+      while (holdActive) {
+        if (Serial.available()) {
+          String s = Serial.readStringUntil('\n');
+          s.trim();
+          if (s == "RESUME") holdActive = false;
+          if (s == "CANCEL") { holdActive = false; Serial.println("DONE"); return; }
         }
         delay(50);
       }
@@ -271,6 +319,15 @@ void followSpline(long x0,long y0,long z0,long x1,long y1,long z1,
   }
 }
 
+void followSplineReverse(long x0,long y0,long z0,long x1,long y1,long z1,
+                         long x2,long y2,long z2,long x3,long y3,long z3){
+  for (float t=1.0;t>=0;t-=0.05) {
+    moveLinear((long)spline(x0,x1,x2,x3,t),
+               (long)spline(y0,y1,y2,y3,t),
+               (long)spline(z0,z1,z2,z3,t));
+  }
+}
+
 // ====================================================
 //  RUN LINEAR PATH — POINT-TO-POINT (needs 2+ points)
 // ====================================================
@@ -280,16 +337,40 @@ void runLinearPath() {
   for (int i = 0; i < pointCount; i++) {
     moveLinear(pathX[i], pathY[i], pathZ[i]);
 
-    // Check for HOLD mid-path
     if (Serial.available()) {
       String mid = Serial.readStringUntil('\n');
       mid.trim();
       if (mid == "HOLD") holdActive = true;
       while (holdActive) {
         if (Serial.available()) {
-          String resume = Serial.readStringUntil('\n');
-          resume.trim();
-          if (resume == "RESUME") holdActive = false;
+          String s = Serial.readStringUntil('\n');
+          s.trim();
+          if (s == "RESUME") holdActive = false;
+          if (s == "CANCEL") { holdActive = false; Serial.println("DONE"); return; }
+        }
+        delay(50);
+      }
+    }
+  }
+  Serial.println("DONE");
+}
+
+void runLinearPathReverse() {
+  if (pointCount < 2) { Serial.println("Need 2 points"); return; }
+  Serial.println("RUNNING PATH");
+  for (int i = pointCount - 1; i >= 0; i--) {
+    moveLinear(pathX[i], pathY[i], pathZ[i]);
+
+    if (Serial.available()) {
+      String msg = Serial.readStringUntil('\n');
+      msg.trim();
+      if (msg == "HOLD") holdActive = true;
+      while (holdActive) {
+        if (Serial.available()) {
+          String s = Serial.readStringUntil('\n');
+          s.trim();
+          if (s == "RESUME") holdActive = false;
+          if (s == "CANCEL") { holdActive = false; Serial.println("DONE"); return; }
         }
         delay(50);
       }

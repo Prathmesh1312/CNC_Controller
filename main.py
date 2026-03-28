@@ -421,8 +421,6 @@ class MouseExecuteOverlay(QWidget):
     def __init__(self, app_ref, parent=None):
         super().__init__(parent)
         self._app = app_ref
-        self._drag_start_y = None
-        self._accumulated_drag = 0
         self._current_speed = 50
         self.setMouseTracking(True)
         self.setCursor(Qt.CrossCursor)
@@ -444,8 +442,8 @@ class MouseExecuteOverlay(QWidget):
 
         # Instructions
         instr = QLabel(
-            "⬆ Drag UP = Forward  ·  ⬇ Drag DOWN = Reverse\n"
-            "🖱 Scroll Wheel = Adjust Speed"
+            "🖱  Left Click Hold = Forward  ·  Right Click Hold = Reverse\n"
+            "☸  Scroll Wheel = Adjust Speed"
         )
         instr.setAlignment(Qt.AlignCenter)
         instr.setStyleSheet(f"color:{C_MUTED};font-size:12px;background:transparent;")
@@ -477,28 +475,17 @@ class MouseExecuteOverlay(QWidget):
     # ── Mouse events ─────────────────────────────────────────────────────
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self._drag_start_y = event.y()
-            self._accumulated_drag = 0
+            self._app._mouse_run("FWD")
+        elif event.button() == Qt.RightButton:
+            self._app._mouse_run("REV")
         event.accept()
 
     def mouseMoveEvent(self, event):
-        if self._drag_start_y is not None and event.buttons() & Qt.LeftButton:
-            dy = self._drag_start_y - event.y()  # positive = dragged up
-            self._accumulated_drag += dy
-            self._drag_start_y = event.y()
-
-            while self._accumulated_drag >= self.DRAG_THRESHOLD:
-                self._accumulated_drag -= self.DRAG_THRESHOLD
-                self._app._mouse_step_fwd()
-
-            while self._accumulated_drag <= -self.DRAG_THRESHOLD:
-                self._accumulated_drag += self.DRAG_THRESHOLD
-                self._app._mouse_step_rev()
+        # We no longer use drag for stepping
         event.accept()
 
     def mouseReleaseEvent(self, event):
-        self._drag_start_y = None
-        self._accumulated_drag = 0
+        self._app._mouse_stop()
         event.accept()
 
     def wheelEvent(self, event):
@@ -537,6 +524,7 @@ class CNCApp(QMainWindow):
         self._cur_x = self._cur_y = self._cur_z = 0.0
         self._mouse_mode = False
         self._mouse_segment = 0
+        self._current_direction: Optional[str] = None # "FWD" or "REV"
 
         self.setWindowTitle("⚙  Nikam Engineering")
         self.resize(1080, 760)
@@ -948,18 +936,46 @@ class CNCApp(QMainWindow):
         self._log("🖱  Exited Mouse Execute mode.")
 
     def _mouse_step_fwd(self):
-        if self._controller and self._controller.is_connected():
-            self._controller.send_command("STEP_FWD")
-            self._mouse_segment += 1
-            if self._mouse_overlay:
-                self._mouse_overlay.update_segment(self._mouse_segment)
+        # Legacy - replaced by _mouse_run
+        pass
 
     def _mouse_step_rev(self):
+        # Legacy - replaced by _mouse_run
+        pass
+
+    def _mouse_run(self, direction):
+        if not (self._controller and self._controller.is_connected()): return
+        
+        is_spline = self._is_spline_mode()
+        cmd_fwd = "RUN" if is_spline else "RUN_LINEAR"
+        cmd_rev = "RUN_REV" if is_spline else "RUN_LINEAR_REV"
+        target_cmd = cmd_fwd if direction == "FWD" else cmd_rev
+
+        if not self._executing:
+            self._log(f"🖱  Running {direction}...")
+            self._controller.send_command(target_cmd)
+            self._executing = True
+            self._current_direction = direction
+            self._paused = False
+        else:
+            if self._current_direction == direction:
+                self._log(f"🖱  Resuming {direction}...")
+                self._controller.resume()
+                self._paused = False
+            else:
+                self._log(f"🖱  Changing direction to {direction}...")
+                self._controller.send_command("CANCEL")
+                # Wait for ACK or small sleep
+                time.sleep(0.1)
+                self._controller.send_command(target_cmd)
+                self._current_direction = direction
+                self._paused = False
+
+    def _mouse_stop(self):
         if self._controller and self._controller.is_connected():
-            self._controller.send_command("STEP_REV")
-            self._mouse_segment = max(0, self._mouse_segment - 1)
-            if self._mouse_overlay:
-                self._mouse_overlay.update_segment(self._mouse_segment)
+            self._controller.pause()
+            self._paused = True
+            self._log("🖱  Paused.")
 
     # ── Queue drain (QTimer) ─────────────────────────────────────────────── #
     def _poll_responses(self):
